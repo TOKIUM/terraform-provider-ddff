@@ -29,6 +29,8 @@ provider "ddff" {
   # api_key, app_key, api_url fall back to DD_API_KEY / DD_APP_KEY / DD_HOST
   # (or DATADOG_API_KEY / DATADOG_APP_KEY / DATADOG_HOST) environment
   # variables. The precedence matches the official DataDog/datadog provider.
+  #
+  # To use an access token instead of keys, set DD_BEARER_TOKEN.
 }
 ```
 
@@ -124,9 +126,27 @@ reference docs are served on the
 | --- | --- | --- |
 | `api_key` | `DD_API_KEY`, `DATADOG_API_KEY` | API key. |
 | `app_key` | `DD_APP_KEY`, `DATADOG_APP_KEY` | Application key. |
+| `bearer_token` | `DD_BEARER_TOKEN`, `DATADOG_BEARER_TOKEN` | Access token, used instead of `api_key` and `app_key`. |
 | `api_url` | `DD_HOST`, `DATADOG_HOST` | Full API URL. Defaults to `https://api.datadoghq.com`. |
 
 The provider does not persist credentials; they are read at apply time only.
+
+### Authentication
+
+Provide either a bearer token or both `api_key` and `app_key`. The provider
+uses the first match:
+
+1. `bearer_token` in the provider block.
+2. `api_key` and `app_key`, if at least one of them is in the provider block.
+   The other one may come from the environment.
+3. `DD_BEARER_TOKEN`, then `DATADOG_BEARER_TOKEN`.
+4. The API key and application key environment variables.
+
+With a bearer token, the provider sends only the `Authorization: Bearer`
+header and no keys. This suits short-lived access tokens, such as those
+obtained through workload identity federation, because no long-lived key has
+to be stored. The provider does not refresh the token, so it must stay valid
+for the whole Terraform run.
 
 ## Known behavior
 

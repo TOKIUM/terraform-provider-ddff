@@ -16,4 +16,11 @@ provider "ddff" {
   # api_key = var.dd_api_key
   # app_key = var.dd_app_key
   # api_url = "https://api.datadoghq.com"
+  #
+  # To authenticate with an access token instead of keys, set bearer_token,
+  # which takes precedence over the keys. DD_BEARER_TOKEN (or
+  # DATADOG_BEARER_TOKEN) also works, but is ignored when api_key or app_key
+  # is set here.
+  #
+  # bearer_token = var.dd_bearer_token
 }
