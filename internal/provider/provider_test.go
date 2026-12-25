@@ -18,8 +18,6 @@ import (
 	"github.com/TOKIUM/terraform-provider-ddff/internal/provider"
 )
 
-// attrs holds the attributes written in a configuration block. A value is
-// either a string or tftypes.UnknownValue.
 type attrs map[string]any
 
 func TestAuthentication(t *testing.T) {
@@ -134,6 +132,18 @@ func TestConfigureRejectsUnusableCredentials(t *testing.T) {
 			wantSummary: "Missing Datadog credentials",
 			wantDetail:  []string{"DD_BEARER_TOKEN", "DD_API_KEY", "DD_APP_KEY"},
 		},
+		"empty block bearer token with only an environment bearer token": {
+			block:       attrs{"bearer_token": ""},
+			env:         map[string]string{"DD_BEARER_TOKEN": "dd-token"},
+			wantSummary: "Missing Datadog credentials",
+			wantDetail:  []string{"ignored", "empty string", "leave those attributes out"},
+		},
+		"unknown block keys with only an environment bearer token": {
+			block:       attrs{"api_key": tftypes.UnknownValue, "app_key": tftypes.UnknownValue},
+			env:         map[string]string{"DD_BEARER_TOKEN": "dd-token"},
+			wantSummary: "Missing Datadog credentials",
+			wantDetail:  []string{"ignored", "not known until apply", "leave those attributes out"},
+		},
 		"only the API key": {
 			env:         map[string]string{"DD_API_KEY": "dd-api"},
 			wantSummary: "Missing Datadog application key",
@@ -180,22 +190,41 @@ func TestConfigureRejectsUnusableCredentials(t *testing.T) {
 
 func TestDebugLogRedactsCredentials(t *testing.T) {
 	tests := map[string]struct {
-		block   attrs
-		secrets []string
+		block      attrs
+		env        map[string]string
+		wantHeader string
+		secrets    []string
 	}{
 		"bearer token": {
-			block:   attrs{"bearer_token": "secret+token/with.symbols=="},
-			secrets: []string{"secret+token/with.symbols=="},
+			block:      attrs{"bearer_token": "secret+token/with.symbols=="},
+			wantHeader: "Authorization: Bearer REDACTED\r\n",
+			secrets:    []string{"secret+token/with.symbols=="},
+		},
+		"bearer token with a trailing space": {
+			env:        map[string]string{"DD_BEARER_TOKEN": "secret-token "},
+			wantHeader: "Authorization: Bearer REDACTED\r\n",
+			secrets:    []string{"secret-token"},
+		},
+		"bearer token with a trailing tab": {
+			env:        map[string]string{"DD_BEARER_TOKEN": "secret-token\t"},
+			wantHeader: "Authorization: Bearer REDACTED\r\n",
+			secrets:    []string{"secret-token"},
+		},
+		"blank bearer token leaves the log intact": {
+			env:        map[string]string{"DD_BEARER_TOKEN": " "},
+			wantHeader: "Authorization: Bearer\r\n",
 		},
 		"keys": {
-			block:   attrs{"api_key": "secret-api", "app_key": "secret-app"},
-			secrets: []string{"secret-api", "secret-app"},
+			block:      attrs{"api_key": "secret-api", "app_key": "secret-app"},
+			wantHeader: "Dd-Api-Key: REDACTED\r\n",
+			secrets:    []string{"secret-api", "secret-app"},
 		},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
 			api := newFakeAPI(t)
-			setEnv(t, map[string]string{"DDFF_DEBUG": "1"})
+			setEnv(t, tt.env)
+			t.Setenv("DDFF_DEBUG", "1")
 			var logs bytes.Buffer
 			original := log.Writer()
 			log.SetOutput(&logs)
@@ -206,8 +235,8 @@ func TestDebugLogRedactsCredentials(t *testing.T) {
 			requireNoErrors(t, p.readEnvironment(t))
 
 			got := logs.String()
-			if !strings.Contains(got, "GET /api/v2/feature-flags/environments") || !strings.Contains(got, "REDACTED") {
-				t.Fatalf("request with redacted credentials was not logged:\n%s", got)
+			if !strings.Contains(got, "GET /api/v2/feature-flags/environments") || !strings.Contains(got, tt.wantHeader) {
+				t.Fatalf("request with header %q was not logged:\n%s", tt.wantHeader, got)
 			}
 			for _, secret := range tt.secrets {
 				if strings.Contains(got, secret) {
@@ -252,8 +281,6 @@ func newFakeAPI(t *testing.T) *fakeAPI {
 	return api
 }
 
-// testProvider drives the provider through the plugin protocol, the same
-// interface Terraform uses.
 type testProvider struct {
 	server tfprotov6.ProviderServer
 	schema *tfprotov6.GetProviderSchemaResponse

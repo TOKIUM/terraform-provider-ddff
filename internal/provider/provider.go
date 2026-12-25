@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/url"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/DataDog/datadog-api-client-go/v2/api/datadog"
@@ -52,7 +53,7 @@ func (p *ddffProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 				Sensitive:           true,
 			},
 			"bearer_token": schema.StringAttribute{
-				MarkdownDescription: "Datadog access token sent in the `Authorization: Bearer <token>` header, such as a short-lived token obtained through workload identity federation. Takes precedence over `api_key` and `app_key`, which are not sent when a bearer token is used. Falls back to `DD_BEARER_TOKEN`, then `DATADOG_BEARER_TOKEN`, but only when the provider configuration sets none of `bearer_token`, `api_key`, and `app_key`.",
+				MarkdownDescription: "Datadog access token sent in the `Authorization: Bearer <token>` header, such as a short-lived token obtained through workload identity federation. Takes precedence over `api_key` and `app_key`, which are not sent when a bearer token is used. Falls back to `DD_BEARER_TOKEN`, then `DATADOG_BEARER_TOKEN`, but only when the provider configuration sets none of `bearer_token`, `api_key`, and `app_key`. An empty `bearer_token` disables this fallback, whereas an empty `api_key` or `app_key` counts as unset.",
 				Optional:            true,
 				Sensitive:           true,
 			},
@@ -79,7 +80,7 @@ type providerModel struct {
 type Clients struct {
 	APIKey       string
 	AppKey       string
-	BearerToken  string // when set, used instead of APIKey and AppKey
+	BearerToken  string
 	APIURL       string
 	FeatureFlags *datadogV2.FeatureFlagsApi
 
@@ -159,7 +160,8 @@ func (p *ddffProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 		resp.Diagnostics.AddError(
 			"Missing Datadog credentials",
 			"Set either a bearer token (the `bearer_token` provider attribute, the `DD_BEARER_TOKEN` environment variable, or `DATADOG_BEARER_TOKEN`), "+
-				"or both an API key (`api_key`, `DD_API_KEY`, or `DATADOG_API_KEY`) and an application key (`app_key`, `DD_APP_KEY`, or `DATADOG_APP_KEY`).",
+				"or both an API key (`api_key`, `DD_API_KEY`, or `DATADOG_API_KEY`) and an application key (`app_key`, `DD_APP_KEY`, or `DATADOG_APP_KEY`). "+
+				"The bearer token environment variables are ignored when the provider block sets `bearer_token`, even to an empty string, or sets `api_key` or `app_key` to a value that is not known until apply. To use them, leave those attributes out.",
 		)
 	case apiKey == "":
 		resp.Diagnostics.AddError(
@@ -193,8 +195,10 @@ func (p *ddffProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 		configuration.Debug = true
 		// The SDK redacts API keys from its debug output but not access
 		// tokens. It writes through the standard logger, so filter there.
-		if bearerToken != "" {
-			log.SetOutput(redactingWriter{out: log.Writer(), secret: []byte(bearerToken)})
+		// net/http drops whitespace around header values, so the log holds
+		// the trimmed token.
+		if secret := strings.TrimSpace(bearerToken); secret != "" {
+			log.SetOutput(redactingWriter{out: log.Writer(), secret: []byte(secret)})
 		}
 	}
 	apiClient := datadog.NewAPIClient(configuration)
@@ -241,9 +245,7 @@ func stringOrEnv(v types.String, envs ...string) string {
 // resolveBearerToken reads the environment only when the provider block sets
 // no credential of its own, so that DD_BEARER_TOKEN does not override keys
 // written in the configuration. Like the official provider, it treats an
-// explicit empty bearer_token as opting out of the environment. A key that is
-// still unknown counts as set, otherwise plan and apply could authenticate as
-// different principals.
+// explicit empty bearer_token as opting out of the environment.
 func resolveBearerToken(cfg providerModel) string {
 	isSet := func(v types.String) bool { return v.IsUnknown() || v.ValueString() != "" }
 	if !cfg.BearerToken.IsNull() || isSet(cfg.APIKey) || isSet(cfg.AppKey) {

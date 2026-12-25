@@ -142,6 +142,9 @@ uses the first match:
 3. `DD_BEARER_TOKEN`, then `DATADOG_BEARER_TOKEN`.
 4. The API key and application key environment variables.
 
+Setting `bearer_token = ""` tells the provider to ignore `DD_BEARER_TOKEN` and
+`DATADOG_BEARER_TOKEN`. An empty `api_key` or `app_key` counts as unset.
+
 With a bearer token, the provider sends only the `Authorization: Bearer`
 header and no keys. This suits short-lived access tokens, such as those
 obtained through workload identity federation, because no long-lived key has
